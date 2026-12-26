@@ -1,0 +1,55 @@
+name: Daily live audio
+on:
+  workflow_dispatch:
+    inputs:
+      url: {description: YouTube URL, required: true}
+      date: {description: 'Date YYYY-MM-DD', required: true}
+      title: {description: Release title, required: true}
+      prefix: {description: File prefix, required: true}
+      start: {description: 'Start seconds (cut opening song)', default: '0'}
+      mode: {description: 'probe or release', default: 'probe'}
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: pip install -U yt-dlp
+      - name: Download audio and Arabic auto-subs
+        env: {URL: '${{ inputs.url }}'}
+        run: yt-dlp -f bestaudio --write-auto-subs --sub-langs 'ar.*' --sub-format vtt -o 'src.%(ext)s' "$URL"
+      - name: Probe opening (subs and silences, first 15 min)
+        run: |
+          ls -lh
+          A=$(ls src.* | grep -v '\.vtt$' | head -1); echo "AUDIO=$A"
+          ffprobe -v error -show_entries format=duration,bit_rate -of default=noprint_wrappers=1 "$A" || true
+          python3 - <<'PY'
+          import glob,re
+          for f in glob.glob('src*.vtt'):
+              print('SUBS',f); seen=set(); t=0
+              for line in open(f,encoding='utf-8',errors='ignore'):
+                  m=re.match(r'(\d+):(\d+):(\d+)\.(\d+) -->',line)
+                  if m: t=int(m.group(1))*3600+int(m.group(2))*60+int(m.group(3)); continue
+                  s=re.sub(r'<[^>]+>','',line).strip()
+                  if s and t<900 and (t,s) not in seen:
+                      seen.add((t,s)); print(t,s)
+          PY
+          ffmpeg -t 900 -i "$A" -af silencedetect=noise=-35dB:d=1.0 -f null - 2>&1 | grep -E 'silence_(start|end)' || true
+      - name: Cut, convert and release
+        if: inputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATE: ${{ inputs.date }}
+          TITLE: ${{ inputs.title }}
+          PREFIX: ${{ inputs.prefix }}
+          START: ${{ inputs.start }}
+          URL: ${{ inputs.url }}
+        run: |
+          A=$(ls src.* | grep -v '\.vtt$' | head -1)
+          OUT="${PREFIX}-${DATE}.m4a"
+          ffmpeg -y -ss "$START" -i "$A" -vn -c:a aac -b:a 32k -ac 1 -ar 22050 -movflags +faststart "$OUT"
+          ls -lh "$OUT"
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "$OUT"
+          gh release create "live-${DATE}" "$OUT" --title "$TITLE" --notes "Source: $URL | opening cut to second $START"
