@@ -19,7 +19,7 @@ jobs:
         run: pip install -U yt-dlp
       - name: Download audio and Arabic auto-subs
         env: {URL: '${{ inputs.url }}'}
-        run: yt-dlp -f bestaudio --write-auto-subs --sub-langs 'ar.*' --sub-format vtt -o 'src.%(ext)s' "$URL"
+        run: yt-dlp -f 139 -N 32 --write-auto-subs --sub-langs 'ar.*' --sub-format vtt -o 'src.%(ext)s' "$URL"
       - name: Probe opening (subs and silences, first 15 min)
         run: |
           ls -lh
